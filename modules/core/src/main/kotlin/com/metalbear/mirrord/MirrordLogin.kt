@@ -164,8 +164,9 @@ data class LoginTarget(val environment: MirrordEnvironment?, val envVars: Map<St
 @Service(Service.Level.PROJECT)
 class MirrordLoginService(private val project: Project) {
     /**
-     * The logins last read in the project's environment, `null` until they were read once. Reads for
-     * a run's [LoginTarget] do not land here, since the menu's actions use the project's environment.
+     * The logins last read in the project's environment, `null` until they were read once and after a
+     * read failed. Reads for a run's [LoginTarget] do not land here, since the menu's actions use the
+     * project's environment.
      */
     @Volatile
     private var lastWhoami: Whoami? = null
@@ -188,51 +189,66 @@ class MirrordLoginService(private val project: Project) {
      * @param quiet For calls the user did not start: finds the CLI without updating it, which sends no
      * requests and shows nothing, skips when there is none yet, and only logs failures.
      * @param target Where to run; the project's environment and no extra variables when `null`.
+     * @param onFailure Runs when `block` did not run to the end: no CLI was found, or a step failed.
      */
-    private fun withCli(quiet: Boolean, target: LoginTarget? = null, block: (MirrordApi, TargetPath, MirrordEnvironment) -> Unit) {
+    private fun withCli(
+        quiet: Boolean,
+        target: LoginTarget? = null,
+        onFailure: () -> Unit = {},
+        block: (MirrordApi, TargetPath, MirrordEnvironment) -> Unit
+    ) {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
                 val environment = target?.environment ?: MirrordEnvironments.forProject(project)
                 val binaries = service<MirrordBinaryManager>()
                 val cli = if (quiet) {
-                    binaries.findBinary(environment).command ?: return@executeOnPooledThread
+                    binaries.findBinary(environment).command
                 } else {
                     binaries.getCliPath(ApplicationNamesInfo.getInstance().productName.lowercase(), environment, project)
+                }
+                if (cli == null) {
+                    onFailure()
+                    return@executeOnPooledThread
                 }
                 block(service.mirrordApi(target?.envVars), cli, environment)
             } catch (e: ProcessCanceledException) {
                 MirrordLogger.logger.debug("mirrord login command cancelled", e)
+                onFailure()
             } catch (e: MirrordError) {
                 if (quiet) MirrordLogger.logger.info("mirrord login command failed", e) else e.showHelp(project)
+                onFailure()
             } catch (e: Throwable) {
                 if (quiet) MirrordLogger.logger.info("mirrord login command failed", e) else MirrordError(e.toString(), e).showHelp(project)
+                onFailure()
             }
         }
     }
 
     /**
-     * Keeps the logins just read for the menu, when they were read in the project's environment.
+     * Keeps the logins just read for the menu, when they were read in the project's environment. A
+     * failed read clears them, so the menu never names a login the environment may no longer use.
      */
     private fun keep(result: WhoamiResult, target: LoginTarget?) {
         if (target != null) {
             return
         }
-        result.whoami?.let {
-            lastWhoami = it
-            lastRefreshMillis = System.currentTimeMillis()
-        }
+        lastWhoami = result.whoami
+        lastRefreshMillis = System.currentTimeMillis()
     }
 
     /**
      * Reads the logins again for the menu, without notifications. Skipped when they were read in the
-     * last [REFRESH_INTERVAL_MILLIS], unless `force`.
+     * last [REFRESH_INTERVAL_MILLIS], unless `force`. When they cannot be read (no CLI, the CLI fails),
+     * the menu stops naming a login and shows Show Logins, which tells why when picked.
      */
     fun refresh(force: Boolean = false) {
         if (!force && System.currentTimeMillis() - lastRefreshMillis < REFRESH_INTERVAL_MILLIS) {
             return
         }
         lastRefreshMillis = System.currentTimeMillis()
-        withCli(quiet = true) { api, cli, environment -> keep(api.whoami(cli, environment, quiet = true), null) }
+        withCli(quiet = true, onFailure = { lastWhoami = null }) { api, cli, environment ->
+            keep(api.whoami(cli, environment, quiet = true), null)
+        }
     }
 
     /**
