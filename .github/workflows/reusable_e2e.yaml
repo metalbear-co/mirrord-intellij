@@ -70,6 +70,7 @@ jobs:
         run: |
           python3 -m pip install --user 'pipx==1.19.2'
           python3 -m pipx install poetry
+          poetry --version
 
         # we are on a release branch, so we need to download the mirrord binary from
         # mirrord-artifacts and add it to the path
