@@ -8,6 +8,13 @@ This project uses [*towncrier*](https://towncrier.readthedocs.io/) and the chang
 
 <!-- towncrier release notes start -->
 
+## [3.84.0](https://github.com/metalbear-co/mirrord-intellij/tree/3.84.0) - 2026-12-12
+
+
+### Added
+
+- Added actions to log in to, log out of and list operator logins.
+
 ## [3.83.2](https://github.com/metalbear-co/mirrord-intellij/tree/3.83.2) - 2026-11-26
 
 No significant changes.
