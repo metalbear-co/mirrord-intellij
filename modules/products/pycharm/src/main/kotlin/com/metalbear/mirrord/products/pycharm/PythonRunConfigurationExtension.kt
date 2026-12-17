@@ -23,8 +23,12 @@ class PythonRunConfigurationExtension : PythonRunConfigurationExtension() {
         cmdLine: GeneralCommandLine,
         runnerId: String
     ) {
+        // Starts mirrord only for a launch that reached this hook without `PythonEnvironmentProvider`.
+        // No PyCharm run state is known to do that, so this call normally returns at the marker.
         startMirrord(configuration, cmdLine)
 
+        // Launches that reach this hook run without a debugger or debug with pydevd, so this also
+        // replaces the `debugpy` that `PythonEnvironmentProvider` set on the legacy path.
         cmdLine.environment["MIRRORD_DETECT_DEBUGGER_PORT"] = "pydevd"
     }
 }
