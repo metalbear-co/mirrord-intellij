@@ -1,6 +1,7 @@
 package com.metalbear.mirrord
 
 import com.intellij.ide.BrowserUtil
+import com.intellij.notification.NotificationType
 import com.intellij.openapi.actionSystem.*
 import com.intellij.openapi.application.WriteAction
 import com.intellij.openapi.components.service
@@ -122,7 +123,15 @@ class MirrordDropDown : TogglePopupAction(), DumbAware {
                 configs.keys.toList().sorted()
             ).show() ?: return
 
+            val previousConfig = service.activeConfig
             service.activeConfig = selection.option?.let { configs[it] }
+
+            // OK also unsets the config when no row is selected, so the user may not know that it happened.
+            if (selection.option == null && previousConfig != null) {
+                service.notifier.notification("mirrord active config has been unset", NotificationType.INFORMATION)
+                    .withDontShowAgain(MirrordSettingsState.NotificationId.ACTIVE_CONFIG_UNSET)
+                    .fire()
+            }
         }
 
         override fun update(e: AnActionEvent) {
