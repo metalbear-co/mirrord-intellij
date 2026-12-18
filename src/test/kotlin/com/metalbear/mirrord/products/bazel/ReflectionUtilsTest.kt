@@ -92,7 +92,7 @@ class ReflectionUtilsTest {
     @Test
     fun getPropertyByNameTest() {
         val hashMap = HashMap<String, String>()
-        hashMap.entries.size
+        val _ = hashMap.entries.size
         hashMap["key"] = "value"
         val size = ReflectUtils.getPropertyByName(hashMap, "size") as Int
         assert(size == 1)
