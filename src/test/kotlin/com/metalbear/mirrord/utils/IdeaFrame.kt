@@ -100,7 +100,7 @@ class IdeaFrame(remoteRobot: RemoteRobot, remoteComponent: RemoteComponent) :
     }.getOrNull()
 
     private fun clickMirrordDropdownButton() {
-        runCatching {
+        val _ = runCatching {
             val button = mirrordDropdownButton
             if (button.isShowing && button.isComponentEnabled()) {
                 button.click()
