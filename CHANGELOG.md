@@ -8,6 +8,20 @@ This project uses [*towncrier*](https://towncrier.readthedocs.io/) and the chang
 
 <!-- towncrier release notes start -->
 
+## [3.84.0](https://github.com/metalbear-co/mirrord-intellij/tree/3.84.0) - 2026-12-19
+
+
+### Added
+
+- Added actions to log in to, log out of and list operator logins.
+
+
+### Fixed
+
+- Fixed mirrord not starting when you debug Python code in PyCharm 2026.3 or
+  later with an interpreter on your machine and debugpy, which is the default
+  debugger. [#569](https://github.com/metalbear-co/mirrord-intellij/issues/569)
+
 ## [3.83.2](https://github.com/metalbear-co/mirrord-intellij/tree/3.83.2) - 2026-11-26
 
 No significant changes.
