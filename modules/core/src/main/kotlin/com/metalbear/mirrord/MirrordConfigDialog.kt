@@ -2,12 +2,11 @@ package com.metalbear.mirrord
 
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.DialogWrapper
-import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.ui.components.JBTextField
 import com.intellij.util.ui.JBUI
 import java.awt.Dimension
-import java.awt.event.*
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
@@ -33,28 +32,11 @@ class MirrordConfigDialog(private val title: String, private val options: List<S
             selectionMode = ListSelectionModel.SINGLE_SELECTION
         }
 
-        val searchField = JTextField().apply {
+        val searchField = JBTextField().apply {
             val field = this
 
             // Add an informative placeholder.
-            val previousForeground = foreground
-            text = PLACEHOLDER
-            foreground = JBColor.GRAY
-            addFocusListener(object : FocusListener {
-                override fun focusGained(e: FocusEvent) {
-                    if (field.text.equals(PLACEHOLDER)) {
-                        field.text = ""
-                        field.foreground = previousForeground
-                    }
-                }
-
-                override fun focusLost(e: FocusEvent) {
-                    if (field.text.isEmpty()) {
-                        field.foreground = JBColor.GRAY
-                        field.text = PLACEHOLDER
-                    }
-                }
-            })
+            emptyText.text = PLACEHOLDER
 
             document.addDocumentListener(object : DocumentListener {
                 override fun insertUpdate(e: DocumentEvent) = updateList()
@@ -63,9 +45,7 @@ class MirrordConfigDialog(private val title: String, private val options: List<S
 
                 private fun updateList() {
                     val searchTerm = field.text
-                    if (!searchTerm.equals(PLACEHOLDER)) {
-                        jbOptions.setListData(options.filter { it.contains(searchTerm) || it == (UNSET_OPTION) }.toTypedArray())
-                    }
+                    jbOptions.setListData(options.filter { it.contains(searchTerm) || it == (UNSET_OPTION) }.toTypedArray())
                 }
             })
         }
