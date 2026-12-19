@@ -9,6 +9,7 @@ import com.intellij.openapi.options.ShowSettingsUtil
 import com.intellij.openapi.project.*
 import com.intellij.openapi.ui.popup.JBPopup
 import com.intellij.openapi.ui.popup.JBPopupFactory
+import com.intellij.openapi.util.io.FileUtil
 import com.intellij.openapi.util.text.StringUtil.ELLIPSIS
 import com.intellij.openapi.vfs.VirtualFile
 import com.intellij.openapi.vfs.VirtualFileManager
@@ -66,7 +67,22 @@ abstract class TogglePopupAction : ToggleAction() {
     abstract fun getActionGroup(e: AnActionEvent): ActionGroup?
 }
 
+/**
+ * The label of a config file in the mirrord menu and in the config dialog.
+ *
+ * It is relative to the project, or to the user's home directory when the file is outside the project. A file outside
+ * both keeps its absolute path. On Windows, so does every file outside the project. In a project with several modules,
+ * the platform adds the module name to the label of a file in a content root.
+ */
 fun VirtualFile.relativePath(project: Project): String {
+    val basePath = project.basePath
+    if (basePath != null && path.startsWith(basePath) && !FileUtil.isAncestor(basePath, path, false)) {
+        // `calcRelativeToProjectPath` matches the project path as a plain prefix, so for the project `/work/app` it
+        // would show `/work/app-configs/mirrord.json` as `…-configs/mirrord.json`. Other files outside the project
+        // already get a label relative to the home directory. This label has no module name.
+        return FileUtil.getLocationRelativeToUserHome(presentableUrl)
+    }
+
     return calcRelativeToProjectPath(this, project, includeFilePath = true, keepModuleAlwaysOnTheLeft = false)
         .substringAfter("$ELLIPSIS/") // trim leading "…/", which is confusing
 }
