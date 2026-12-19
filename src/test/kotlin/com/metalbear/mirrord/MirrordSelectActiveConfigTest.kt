@@ -13,6 +13,8 @@ import com.intellij.openapi.fileChooser.PathChooserDialog
 import com.intellij.openapi.fileChooser.impl.FileChooserFactoryImpl
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.popup.ListPopupStep
+import com.intellij.openapi.util.Disposer
 import com.intellij.openapi.util.io.NioFiles
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VirtualFile
@@ -33,7 +35,7 @@ import javax.swing.BoxLayout
 import javax.swing.JComponent
 import javax.swing.JTextField
 
-/** Checks what the menu items that open the config dialog do with the active config of the project. */
+/** Checks how the mirrord menu shows the active config of the project, and what its config dialogs do with it. */
 class MirrordSelectActiveConfigTest : BasePlatformTestCase() {
     private lateinit var settingsBefore: MirrordSettingsState.MirrordState
 
@@ -299,6 +301,23 @@ class MirrordSelectActiveConfigTest : BasePlatformTestCase() {
 
         assertEquals(previous, activeConfig)
         assertEmpty(notifications)
+    }
+
+    fun testMenuShowsTheWholePathOfTheActiveConfig() {
+        // The platform reads `_` and `&` in the text of a menu item as the mark of a keyboard shortcut.
+        val config = createConfig("run_1&2.json")
+        val file = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(config)!!
+        activeConfig = file
+
+        val event = TestActionEvent.createTestEvent(SimpleDataContext.getProjectContext(project))
+        val menu = MirrordDropDown()
+        val popup = menu.createPopup(menu.getActionGroup(event), event) {}
+        Disposer.register(testRootDisposable, popup)
+
+        @Suppress("UNCHECKED_CAST")
+        val step = popup.listStep as ListPopupStep<Any>
+        val rows = step.values.map { step.getTextFor(it) }
+        assertContainsElements(rows, "Active Config: ${file.relativePath(project)}")
     }
 
     fun testTheListTakesTheExtraHeightOfTheDialog() {

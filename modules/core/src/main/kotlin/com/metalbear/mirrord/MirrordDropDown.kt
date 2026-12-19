@@ -89,8 +89,13 @@ fun VirtualFile.relativePath(project: Project): String {
 }
 
 class MirrordDropDown : TogglePopupAction(), DumbAware {
-    private class ShowActiveConfigAction(val config: VirtualFile, project: Project) :
-        AnAction("Active Config: ${config.relativePath(project)}") {
+    private class ShowActiveConfigAction(val config: VirtualFile, project: Project) : AnAction() {
+        init {
+            // The constructor that takes a text would read `_` or `&` in the path as the mark of a keyboard shortcut, and
+            // leave it out of the menu.
+            templatePresentation.setText("Active Config: ${config.relativePath(project)}", false)
+        }
+
         override fun actionPerformed(e: AnActionEvent) {
             val service = e.project?.service<MirrordProjectService>() ?: return
             FileEditorManager.getInstance(service.project).openFile(config, true)
