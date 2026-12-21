@@ -1,10 +1,21 @@
 package com.metalbear.mirrord
 
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.DialogWrapper
+import com.intellij.openapi.ui.TextBrowseFolderListener
+import com.intellij.openapi.ui.TextFieldWithBrowseButton
+import com.intellij.openapi.vfs.LocalFileSystem
+import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.platform.eel.path.EelPath
+import com.intellij.platform.eel.provider.asNioPath
+import com.intellij.platform.eel.provider.getEelDescriptor
 import com.intellij.ui.components.JBList
 import com.intellij.ui.components.JBScrollPane
-import com.intellij.ui.components.JBTextField
+import com.intellij.ui.components.TextComponentEmptyText
+import com.intellij.ui.components.fields.ExtendableTextField
 import com.intellij.util.ui.JBUI
 import java.awt.Dimension
 import javax.swing.*
@@ -12,13 +23,32 @@ import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
 
 private const val PLACEHOLDER = "Filter configuration files..."
+private const val PATH_PLACEHOLDER = "Filter configuration files, or enter a path..."
 private const val UNSET_OPTION = "Unset active config"
 
 /**
  * Dialog for selecting configuration files.
+ *
+ * With [acceptsPath], the search field also takes the path of a config file anywhere on disk, typed or picked with a
+ * Browse button. Without it, the text only filters the list.
  */
-class MirrordConfigDialog(private val title: String, private val options: List<String>) {
-    class Selection(val option: String?)
+class MirrordConfigDialog(
+    private val project: Project,
+    private val title: String,
+    private val options: List<String>,
+    private val acceptsPath: Boolean = false
+) {
+    /** What the user confirmed with OK. */
+    sealed interface Selection {
+        /** One of the options that the dialog was created with. */
+        class Option(val option: String) : Selection
+
+        /** A file that the user entered the path of. */
+        class File(val file: VirtualFile) : Selection
+
+        /** The user selected the row that unsets the active config, or selected no row and entered no path. */
+        object Unset : Selection
+    }
 
     /**
      * Shows selection dialog and returns user's selection.
@@ -26,17 +56,25 @@ class MirrordConfigDialog(private val title: String, private val options: List<S
      * @return null if user cancelled
      */
     fun show(): Selection? {
+        val dialog = DialogBuilder()
+
         // Add explicit list item to unset active config
         val options = options + UNSET_OPTION
         val jbOptions = JBList(options).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
         }
 
-        val searchField = JBTextField().apply {
+        // The platform puts the Browse button inside a field of this type, and next to any other field.
+        val searchField = ExtendableTextField().apply {
             val field = this
 
             // Add an informative placeholder.
-            emptyText.text = PLACEHOLDER
+            emptyText.text = if (acceptsPath) PATH_PLACEHOLDER else PLACEHOLDER
+            if (acceptsPath) {
+                // Keep the placeholder visible until the user types. By default it hides while the field has the focus,
+                // as it does when the dialog opens, and nothing else says that the field takes a path.
+                TextComponentEmptyText.setupPlaceholderVisibility(field)
+            }
 
             document.addDocumentListener(object : DocumentListener {
                 override fun insertUpdate(e: DocumentEvent) = updateList()
@@ -45,29 +83,92 @@ class MirrordConfigDialog(private val title: String, private val options: List<S
 
                 private fun updateList() {
                     val searchTerm = field.text
+                    // This also clears the selection of the list.
                     jbOptions.setListData(options.filter { it.contains(searchTerm) || it == (UNSET_OPTION) }.toTypedArray())
+
+                    // The error is about the text that the user confirmed with OK, so it no longer applies once the text
+                    // changes.
+                    dialog.setErrorText(null)
                 }
             })
         }
 
-        val result = DialogBuilder().apply {
-            setCenterPanel(createSelectionDialog(jbOptions, searchField))
+        var selection: Selection? = null
+
+        dialog.apply {
+            setCenterPanel(
+                createSelectionDialog(jbOptions, if (acceptsPath) withBrowseButton(searchField, jbOptions) else searchField)
+            )
             setTitle(title)
             setPreferredFocusComponent(searchField)
+            setOkOperation {
+                try {
+                    selection = confirmedSelection(jbOptions.selectedValue, searchField.text)
+                    dialogWrapper.close(DialogWrapper.OK_EXIT_CODE)
+                } catch (e: InvalidConfigPathException) {
+                    setErrorText(e.message)
+                }
+            }
         }.show()
 
-        if (result == DialogWrapper.OK_EXIT_CODE) {
-            if (jbOptions.selectedValue == UNSET_OPTION) {
-                // choosing UNSET_OPTION behaves the same as selecting nothing
-                jbOptions.setSelectedValue(null, false)
-            }
-            return Selection(jbOptions.selectedValue)
-        }
-
-        return null
+        return selection
     }
 
-    private fun createSelectionDialog(items: JBList<String>, searchField: JTextField): JPanel =
+    /**
+     * Decides what OK selects.
+     *
+     * A selected row wins over the text, because the user had to pick it after typing. Without a selected row, a path
+     * selects the file that it leads to. Any other text only filters the list, so it counts as [Selection.Unset].
+     *
+     * @throws InvalidConfigPathException when the user has to correct the path in [text] first.
+     */
+    private fun confirmedSelection(selectedRow: String?, text: String): Selection = when (selectedRow) {
+        null -> {
+            val path = if (acceptsPath) configPathFrom(text) else null
+            if (path == null) Selection.Unset else Selection.File(findConfigWithProgress(path))
+        }
+        UNSET_OPTION -> Selection.Unset
+        else -> Selection.Option(selectedRow)
+    }
+
+    private fun findConfigWithProgress(path: String): VirtualFile =
+        ProgressManager.getInstance().runProcessWithProgressSynchronously<VirtualFile, InvalidConfigPathException>(
+            {
+                val file = findConfigFile(path) { EelPath.parse(it, project.getEelDescriptor()).asNioPath() }
+                LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file)
+                    ?: throw InvalidConfigPathException("The IDE cannot open this file. Try again, or choose another file with Browse.")
+            },
+            "Looking for the mirrord config file…",
+            // The file system calls cannot be interrupted, so a Cancel button would do nothing.
+            false,
+            project
+        )
+
+    private fun withBrowseButton(searchField: JTextField, items: JBList<String>): JComponent {
+        val descriptor = FileChooserDescriptorFactory.singleFile()
+            .withTitle("Choose mirrord Config File")
+            .withExtensionFilter("mirrord config", *CONFIG_FILE_EXTENSIONS.toTypedArray())
+            // The default place for config files is the `.mirrord` directory, which is hidden.
+            .withShowHiddenFiles(true)
+
+        return TextFieldWithBrowseButton(searchField).apply {
+            addBrowseFolderListener(object : TextBrowseFolderListener(descriptor, project) {
+                override fun onFileChosen(chosenFile: VirtualFile) {
+                    super.onFileChosen(chosenFile)
+
+                    // OK prefers a selected row over the path. The new text clears the selection, but the field ignores
+                    // a text that it already has, so the row would win when the user browses to the same file again.
+                    items.clearSelection()
+
+                    // The focus would stay on the Browse button, where Enter opens the chooser again instead of
+                    // confirming the file with OK.
+                    searchField.requestFocusInWindow()
+                }
+            })
+        }
+    }
+
+    private fun createSelectionDialog(items: JBList<String>, searchField: JComponent): JPanel =
         JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             border = JBUI.Borders.empty(10, 5)
@@ -75,6 +176,10 @@ class MirrordConfigDialog(private val title: String, private val options: List<S
                 searchField.apply {
                     alignmentX = JBScrollPane.LEFT_ALIGNMENT
                     minimumSize = Dimension(350, 30)
+                    // The layout shares extra height in proportion to each component's maximum height. A text field has
+                    // no limit, so it would take nearly all the height that an error text or a larger dialog adds, and
+                    // the list would get none.
+                    maximumSize = Dimension(Int.MAX_VALUE, preferredSize.height)
                 }
             )
             add(Box.createRigidArea(Dimension(0, 10)))

@@ -119,15 +119,22 @@ class MirrordDropDown : TogglePopupAction(), DumbAware {
                 .associateBy { it.relativePath(service.project) }
 
             val selection = MirrordConfigDialog(
+                service.project,
                 "Change mirrord active configuration",
-                configs.keys.toList().sorted()
+                configs.keys.toList().sorted(),
+                acceptsPath = true
             ).show() ?: return
 
             val previousConfig = service.activeConfig
-            service.activeConfig = selection.option?.let { configs[it] }
+            service.activeConfig = when (selection) {
+                is MirrordConfigDialog.Selection.Option -> configs[selection.option]
+                is MirrordConfigDialog.Selection.File -> selection.file
+                is MirrordConfigDialog.Selection.Unset -> null
+            }
 
-            // OK also unsets the config when no row is selected, so the user may not know that it happened.
-            if (selection.option == null && previousConfig != null) {
+            // OK also unsets the config when no row is selected and the text is not a path, so the user may not know that
+            // it happened.
+            if (selection is MirrordConfigDialog.Selection.Unset && previousConfig != null) {
                 service.notifier.notification("mirrord active config has been unset", NotificationType.INFORMATION)
                     .withDontShowAgain(MirrordSettingsState.NotificationId.ACTIVE_CONFIG_UNSET)
                     .fire()
@@ -172,8 +179,11 @@ class MirrordDropDown : TogglePopupAction(), DumbAware {
                 .toList()
                 .sorted()
                 .ifEmpty { null }
-                ?.let {
-                    it.singleOrNull() ?: MirrordConfigDialog("Edit mirrord configuration", it).show()?.option
+                ?.let { options ->
+                    options.singleOrNull() ?: run {
+                        val selection = MirrordConfigDialog(service.project, "Edit mirrord configuration", options).show()
+                        (selection as? MirrordConfigDialog.Selection.Option)?.option
+                    }
                 }
 
             selected?.let {
