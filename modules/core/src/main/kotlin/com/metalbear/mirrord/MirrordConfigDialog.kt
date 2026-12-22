@@ -1,7 +1,10 @@
 package com.metalbear.mirrord
 
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
+import com.intellij.openapi.progress.ProcessCanceledException
 import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.progress.util.ProgressIndicatorUtils
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.DialogBuilder
 import com.intellij.openapi.ui.DialogWrapper
@@ -18,6 +21,7 @@ import com.intellij.ui.components.TextComponentEmptyText
 import com.intellij.ui.components.fields.ExtendableTextField
 import com.intellij.util.ui.JBUI
 import java.awt.Dimension
+import java.nio.file.Path
 import javax.swing.*
 import javax.swing.event.DocumentEvent
 import javax.swing.event.DocumentListener
@@ -107,7 +111,8 @@ class MirrordConfigDialog(
             setPreferredFocusComponent(searchField)
             setOkOperation {
                 try {
-                    selection = confirmedSelection(jbOptions.selectedValue, searchField.text)
+                    // The user cancelled the lookup of the path, so the dialog stays as it was.
+                    selection = confirmedSelection(jbOptions.selectedValue, searchField.text) ?: return@setOkOperation
                     dialogWrapper.close(DialogWrapper.OK_EXIT_CODE)
                 } catch (e: InvalidConfigPathException) {
                     setErrorText(e.message)
@@ -125,27 +130,39 @@ class MirrordConfigDialog(
      * is the path of a config file. Filter text alone doesn't say which config to use, so OK shows an error for it, as for
      * a wrong path, instead of guessing that the user meant to unset the active config.
      *
+     * @return null when the user cancelled the lookup of the path.
      * @throws InvalidConfigPathException when the user has to correct the path in [text] first.
      */
-    private fun confirmedSelection(selectedRow: String?, text: String): Selection = when {
+    private fun confirmedSelection(selectedRow: String?, text: String): Selection? = when {
         selectedRow == UNSET_OPTION -> Selection.Unset
         selectedRow != null -> Selection.Option(selectedRow)
         !acceptsPath || text.isBlank() -> Selection.Unset
-        else -> Selection.File(findConfigWithProgress(text))
+        else -> findConfigWithProgress(text)?.let { Selection.File(it) }
     }
 
-    private fun findConfigWithProgress(text: String): VirtualFile =
+    /** Finds the config file at the path in [text], or returns null when the user cancels the lookup. */
+    private fun findConfigWithProgress(text: String): VirtualFile? = try {
         ProgressManager.getInstance().runProcessWithProgressSynchronously<VirtualFile, InvalidConfigPathException>(
             {
-                val file = findConfigFile(text) { EelPath.parse(it, project.getEelDescriptor()).asNioPath() }
+                // A file system call can hang, for example on a stuck network mount or dev container, and nothing can
+                // interrupt it. It runs on its own thread, so that Cancel stops the wait, and the thread ends when the
+                // call returns.
+                val lookup = ApplicationManager.getApplication().executeOnPooledThread<Result<Path>> {
+                    runCatching { findConfigFile(text) { EelPath.parse(it, project.getEelDescriptor()).asNioPath() } }
+                }
+                val file = ProgressIndicatorUtils.awaitWithCheckCanceled(lookup).getOrThrow()
+
+                // The file system has just answered for this file, so the refresh doesn't need its own thread.
                 LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file)
                     ?: throw InvalidConfigPathException("The IDE cannot open this file. Try again, or choose another file with Browse.")
             },
             "Looking for the mirrord config file…",
-            // The file system calls cannot be interrupted, so a Cancel button would do nothing.
-            false,
+            true,
             project
         )
+    } catch (e: ProcessCanceledException) {
+        null
+    }
 
     private fun withBrowseButton(searchField: JTextField, items: JBList<String>): JComponent {
         val descriptor = FileChooserDescriptorFactory.singleFile()
