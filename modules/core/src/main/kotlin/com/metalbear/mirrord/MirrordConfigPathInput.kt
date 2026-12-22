@@ -20,8 +20,9 @@ internal class InvalidConfigPathException(override val message: String) : Except
  *
  * The path must be absolute after `~` is expanded. A relative path would be resolved against the working directory of
  * the IDE, which the user doesn't know. [OSAgnosticPathUtil.isAbsolute] also counts `C:\` and UNC paths, so a Windows
- * path reaches the target environment from an IDE on Linux or macOS. It only knows UNC paths with `/`, such as
- * `//wsl.localhost/Ubuntu`, so it gets the path with `/` in place of `\`, as Browse fills in `\\wsl.localhost\Ubuntu`.
+ * path reaches the target environment from an IDE on Linux or macOS. `isAbsolute` only recognizes UNC paths written
+ * with `/`, such as `//wsl.localhost/Ubuntu`. Browse fills in `\\wsl.localhost\Ubuntu` for a file in WSL, so the check
+ * gets the path with each `\` replaced by `/`.
  *
  * It looks on the IDE host first, then in the project's target environment, such as a WSL distribution or a dev
  * container. A path with `~` is only looked up on the IDE host, because `~` is the home directory there, as in the IDE's

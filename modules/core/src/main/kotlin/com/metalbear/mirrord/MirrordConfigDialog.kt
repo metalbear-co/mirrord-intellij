@@ -50,7 +50,10 @@ class MirrordConfigDialog(
         /** A file that the user entered the path of. */
         class File(val file: VirtualFile) : Selection
 
-        /** The user selected the row that unsets the active config, or selected no row and left the field empty. */
+        /**
+         * The user selected the row that unsets the active config, or selected no row and left the field empty, or,
+         * without [acceptsPath], selected no row.
+         */
         object Unset : Selection
     }
 
@@ -126,9 +129,11 @@ class MirrordConfigDialog(
     /**
      * Decides what OK selects.
      *
-     * A selected row wins over the text, because the user had to pick it after typing. Without a selected row, any text
-     * is the path of a config file. Filter text alone doesn't say which config to use, so OK shows an error for it, as for
-     * a wrong path, instead of guessing that the user meant to unset the active config.
+     * A selected row wins over the text, because the user had to pick it after typing. Without a selected row and with
+     * [acceptsPath], any text is the path of a config file. Filter text alone doesn't say which config to use, so OK
+     * shows an error for it, as for a wrong path, instead of guessing that the user meant to unset the active config.
+     * Without [acceptsPath], the text only filters the list, so OK with no selected row is [Selection.Unset] whatever
+     * the text.
      *
      * @return null when the user cancelled the lookup of the path.
      * @throws InvalidConfigPathException when the user has to correct the path in [text] first.
