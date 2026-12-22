@@ -1,0 +1,1 @@
+A session's start no longer times out while mirrord still reports progress, such as while it waits for a branch database or the operator restarts the target. The mirrord task timeout setting now counts from the last progress mirrord printed, so only a start that stopped making progress times out.
