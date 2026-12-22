@@ -26,7 +26,11 @@ class MirrordActiveConfigWatch(private val service: MirrordProjectService) : Asy
             ?.url
             ?.let { activeUrl ->
                 events
-                    .filter { it.file?.let { file -> activeUrl.startsWith(file.url) } ?: false }
+                    .filter {
+                        // The config is inside a directory only when its URL continues with `/` after the directory's.
+                        // Without the `/`, a file or directory named `staging` would match `staging.json`.
+                        it.file?.let { file -> activeUrl == file.url || activeUrl.startsWith(file.url + "/") } ?: false
+                    }
                     .firstNotNullOfOrNull {
                         when (it) {
                             is VFileDeleteEvent -> ConfigMovedTo(null)
