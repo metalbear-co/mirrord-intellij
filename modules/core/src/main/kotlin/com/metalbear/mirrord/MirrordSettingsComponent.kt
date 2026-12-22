@@ -36,7 +36,7 @@ class MirrordSettingsComponent {
 
     private val taskTimeoutLabel = JBLabel("mirrord task timeout (minutes):")
     private val taskTimeout = with(JBTextField("", 5)) {
-        toolTipText = "how long to wait for a mirrord task (e.g. starting the agent) before timing out"
+        toolTipText = "how long a mirrord task (e.g. starting the agent) may go without progress before timing out"
         this
     }
 
