@@ -8,7 +8,8 @@ import com.intellij.openapi.components.service
 
 /**
  * Default timeout (in minutes) for a mirrord task, i.e. the `mirrord ext` execution that
- * spins up the agent and returns the patched environment.
+ * spins up the agent and returns the patched environment. `mirrord ext` counts it from the last
+ * progress the CLI printed, so only a start that stopped making progress times out.
  */
 const val DEFAULT_TASK_TIMEOUT_MINUTES: Int = 2
 

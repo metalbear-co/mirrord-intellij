@@ -80,10 +80,23 @@ private fun logErrorToBoth(logsService: MirrordLogsService, errorMessage: String
 /**
  * The message types we get from mirrord-cli.
  *
- * See `mirrord/progress/src/lib.rs` `ProgressMessage`.
+ * See `mirrord/progress/src/json.rs` `ProgressMessage`.
+ *
+ * A type the plugin doesn't know parses as `null`, so a message of it falls through to the
+ * branch that shows its `name`.
  */
 enum class MessageType {
-    NewTask, FinishedTask, Warning, Info, IdeMessage
+    NewTask,
+    FinishedTask,
+    Warning,
+    Info,
+    IdeMessage,
+
+    /**
+     * The CLI still waits on the cluster, for example for a branch database. Shows nothing, and
+     * only keeps the task timeout from ending the start.
+     */
+    KeepAlive
 }
 
 // I don't know how to do tags like Rust so this format is for parsing both kind of messages ;_;
@@ -399,6 +412,7 @@ class MirrordApi(private val service: MirrordProjectService, private val project
             logsService.logInfo(MIRRORD_STARTING_MESSAGE)
 
             for (line in bufferedReader.lines()) {
+                madeProgress()
                 val message = parser.parse(line, Message::class.java)
                 when {
                     message.name == "mirrord preparing to launch" && message.type == MessageType.FinishedTask -> {
@@ -428,6 +442,8 @@ class MirrordApi(private val service: MirrordProjectService, private val project
                             logsService.logWarning(msg)
                         }
                     }
+
+                    message.type == MessageType.KeepAlive -> {}
 
                     message.type == MessageType.IdeMessage -> {
                         message.message?.run {
@@ -474,6 +490,7 @@ class MirrordApi(private val service: MirrordProjectService, private val project
             logsService.logInfo(MIRRORD_CONTAINER_STARTING_MESSAGE)
 
             for (line in bufferedReader.lines()) {
+                madeProgress()
                 val message = parser.parse(line, Message::class.java)
                 when {
                     message.name == "mirrord preparing to launch" && message.type == MessageType.FinishedTask -> {
@@ -503,6 +520,8 @@ class MirrordApi(private val service: MirrordProjectService, private val project
                             logsService.logWarning(msg)
                         }
                     }
+
+                    message.type == MessageType.KeepAlive -> {}
 
                     message.type == MessageType.IdeMessage -> {
                         message.message?.run {
@@ -877,6 +896,41 @@ private abstract class MirrordCliTask<T>(
      */
     protected open val boundedByTaskTimeout = true
 
+    /**
+     * When the CLI last printed a line of progress for this task, by [System.nanoTime]. The task
+     * timeout counts from here rather than from the start, so a `mirrord ext` that waits minutes
+     * on the cluster while it reports progress isn't cut off.
+     */
+    @Volatile
+    private var lastProgressAt: Long = System.nanoTime()
+
+    /**
+     * Called by [compute] for each line of progress the CLI prints, see [lastProgressAt]. A task
+     * that never calls it times out counting from its start.
+     */
+    protected fun madeProgress() {
+        lastProgressAt = System.nanoTime()
+    }
+
+    private fun nanosWithoutProgress(): Long = System.nanoTime() - lastProgressAt
+
+    /**
+     * Waits for [future] until this task goes [limitNanos] without progress.
+     *
+     * @throws TimeoutException once it does.
+     */
+    private fun <R> getWhileMakingProgress(future: Future<R>, limitNanos: Long): R {
+        while (true) {
+            try {
+                return future.get(1, TimeUnit.SECONDS)
+            } catch (e: TimeoutException) {
+                if (nanosWithoutProgress() >= limitNanos) {
+                    throw e
+                }
+            }
+        }
+    }
+
     var target: String? = null
     var namespace: String? = null
     var configFile: TargetPath? = null
@@ -981,7 +1035,8 @@ private abstract class MirrordCliTask<T>(
     fun run(project: Project): T {
         val spec = prepareSpec(project)
         val logsService = project.service<MirrordLogsService>()
-        val taskTimeoutMinutes = MirrordSettingsState.instance.mirrordState.taskTimeoutMinutes.toLong()
+        val taskTimeoutNanos = TimeUnit.MINUTES.toNanos(MirrordSettingsState.instance.mirrordState.taskTimeoutMinutes.toLong())
+        lastProgressAt = System.nanoTime()
 
         MirrordLogger.logger.info("running mirrord task in ${environment.name}: ${spec.describe()}")
 
@@ -1034,7 +1089,7 @@ private abstract class MirrordCliTask<T>(
             })
 
             try {
-                if (boundedByTaskTimeout) env.get(taskTimeoutMinutes, TimeUnit.MINUTES) else env.get()
+                if (boundedByTaskTimeout) getWhileMakingProgress(env, taskTimeoutNanos) else env.get()
             } catch (e: ExecutionException) {
                 throw e.cause ?: e
             } catch (e: CancellationException) {
@@ -1051,7 +1106,7 @@ private abstract class MirrordCliTask<T>(
             // (to update the UI with a progress indicator).
             // EDT thread requires a write lock, so using a background task here would cause a deadlock.
             try {
-                computeWithResponsiveCancel(project, process, TimeoutProgressChecker(taskTimeoutMinutes, TimeUnit.MINUTES))
+                computeWithResponsiveCancel(project, process, TimeoutProgressChecker(taskTimeoutNanos, ::nanosWithoutProgress))
             } catch (e: ProcessCanceledException) {
                 // In this case, process is canceled only after a timeout.
                 abort(process)
@@ -1089,16 +1144,11 @@ private interface ProgressChecker {
 }
 
 /**
- * Ignores progress messages and cancels the task after the given timeout.
+ * Ignores progress messages and cancels the task once it goes [limitNanos] without progress, as
+ * [nanosWithoutProgress] measures it.
  */
-private class TimeoutProgressChecker(timeout: Long, timeUnit: TimeUnit) : ProgressChecker {
-    private val startedAt: Long = System.nanoTime()
-    private val limit: Long = timeUnit.toNanos(timeout)
-
-    override fun isCanceled(): Boolean {
-        val elapsed = System.nanoTime() - startedAt
-        return elapsed >= limit
-    }
+private class TimeoutProgressChecker(private val limitNanos: Long, private val nanosWithoutProgress: () -> Long) : ProgressChecker {
+    override fun isCanceled(): Boolean = nanosWithoutProgress() >= limitNanos
 }
 
 /**
