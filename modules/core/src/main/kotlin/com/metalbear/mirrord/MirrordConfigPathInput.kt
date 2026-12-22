@@ -3,6 +3,7 @@ package com.metalbear.mirrord
 import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import java.nio.file.Files
+import java.nio.file.InvalidPathException
 import java.nio.file.Path
 
 /**
@@ -42,10 +43,27 @@ internal fun findConfigFile(text: String, targetToHostPath: (String) -> Path): P
         throw InvalidConfigPathException("Enter an absolute path, or use Browse. To use a config from the list, select it.")
     }
 
-    val hostFile = existingPath("file system of the IDE host") { Path.of(hostPath) }
+    // The IDE host cannot represent some paths that a target environment can, such as a path with `:` in an IDE on
+    // Windows.
+    val onHost = try {
+        Path.of(hostPath)
+    } catch (e: InvalidPathException) {
+        null
+    }
 
-    val file = hostFile
-        ?: (if (path.startsWith("~")) null else existingPath("target environment") { targetToHostPath(path) })
+    val hostFile = onHost?.let { existingPath("file system of the IDE host") { it } }
+
+    val targetFile = if (hostFile != null || path.startsWith("~")) {
+        null
+    } else {
+        existingPath("target environment") {
+            // In a local project, the target environment is the IDE host, so this is the path that the host lookup just
+            // checked. Checking it again would double the wait on a slow file system.
+            targetToHostPath(path).takeIf { it != onHost }
+        }
+    }
+
+    val file = hostFile ?: targetFile
         ?: throw InvalidConfigPathException("Cannot find a file at this path. Enter the absolute path of a mirrord config file, or use Browse.")
 
     if (Files.isDirectory(file)) {
@@ -59,9 +77,12 @@ internal fun findConfigFile(text: String, targetToHostPath: (String) -> Path): P
     return file
 }
 
-/** The path from [resolvePath], or null when nothing exists there or the lookup in [place] fails. */
-private fun existingPath(place: String, resolvePath: () -> Path): Path? = try {
-    resolvePath().takeIf { Files.exists(it) }
+/**
+ * The path from [resolvePath], or null when it has no path to check, nothing exists there, or the lookup in [place]
+ * fails.
+ */
+private fun existingPath(place: String, resolvePath: () -> Path?): Path? = try {
+    resolvePath()?.takeIf { Files.exists(it) }
 } catch (e: Throwable) {
     // Cancellation is control flow. Swallowing it would turn it into the error for a mistyped path.
     if (e is ControlFlowException) throw e

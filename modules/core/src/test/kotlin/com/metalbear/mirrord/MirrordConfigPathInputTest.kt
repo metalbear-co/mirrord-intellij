@@ -4,6 +4,7 @@ import com.intellij.openapi.progress.ProcessCanceledException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -121,6 +122,19 @@ class MirrordConfigPathInputTest {
 
             assertEquals(file, found)
         }
+    }
+
+    @Test
+    fun `the path that the IDE host just checked is not checked again in the target environment`() {
+        val path = directory.resolve("mirrord.json")
+
+        // In a local project, the target environment gives back the path that the host lookup checked. The file only
+        // appears after that, so a second check of the same path would find it.
+        val error = assertThrows(InvalidConfigPathException::class.java) {
+            findConfigFile(path.toString()) { Files.writeString(path, "{}") }
+        }
+
+        assertTrue(error.message.startsWith("Cannot find a file"), error.message)
     }
 
     @Test
