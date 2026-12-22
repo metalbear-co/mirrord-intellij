@@ -157,21 +157,6 @@ class MirrordSelectActiveConfigTest : BasePlatformTestCase() {
         assertEquals(1, notifications.size)
     }
 
-    fun testFilterTextWithNothingSelectedUnsetsTheConfig() {
-        val config = myFixture.addFileToProject("mirrord.json", "{}").virtualFile
-
-        for (text in listOf("no such config", "configs/mirrord.json")) {
-            activeConfig = config
-
-            selectActiveConfig {
-                it.textField.text = text
-                it.performOKAction()
-            }
-
-            assertNull("'$text' did not unset the config", activeConfig)
-        }
-    }
-
     fun testPathOutsideTheProjectBecomesTheActiveConfig() {
         val config = createConfig("staging.json")
         val notifications = collectNotifications()
@@ -185,19 +170,22 @@ class MirrordSelectActiveConfigTest : BasePlatformTestCase() {
         assertEmpty(notifications)
     }
 
-    fun testWrongPathKeepsTheDialogOpenAndTheActiveConfig() {
+    fun testTextThatIsNotThePathOfAFileKeepsTheDialogOpenAndTheActiveConfig() {
         val previous = myFixture.addFileToProject("mirrord.json", "{}").virtualFile
         activeConfig = previous
         val notifications = collectNotifications()
 
-        selectActiveConfig {
-            it.textField.text = directory.resolve("missing.json").toString()
-            it.performOKAction()
+        // Filter text with no row selected doesn't say which config to use either.
+        for (text in listOf("no such config", "configs/mirrord.json", directory.resolve("missing.json").toString())) {
+            selectActiveConfig {
+                it.textField.text = text
+                it.performOKAction()
 
-            assertFalse("the dialog closed", it.isDisposed)
+                assertFalse("the dialog closed for '$text'", it.isDisposed)
+            }
+
+            assertEquals("'$text' changed the config", previous, activeConfig)
         }
-
-        assertEquals(previous, activeConfig)
         assertEmpty(notifications)
     }
 

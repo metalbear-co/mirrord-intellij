@@ -137,8 +137,8 @@ class MirrordDropDown : TogglePopupAction(), DumbAware {
                 is MirrordConfigDialog.Selection.Unset -> null
             }
 
-            // OK also unsets the config when no row is selected and the text is not a path, so the user may not know that
-            // it happened.
+            // OK also unsets the config when no row is selected and the field is empty, so the user may not know that it
+            // happened.
             if (selection is MirrordConfigDialog.Selection.Unset && previousConfig != null) {
                 service.notifier.notification("mirrord active config has been unset", NotificationType.INFORMATION)
                     .withDontShowAgain(MirrordSettingsState.NotificationId.ACTIVE_CONFIG_UNSET)

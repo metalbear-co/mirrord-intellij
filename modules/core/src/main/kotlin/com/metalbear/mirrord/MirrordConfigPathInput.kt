@@ -3,18 +3,6 @@ package com.metalbear.mirrord
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import java.nio.file.Files
 import java.nio.file.Path
-import kotlin.io.path.extension
-
-/**
- * The extensions that the config dialog accepts in a path.
- *
- * The mirrord CLI reads files with these extensions, and it also reads a file without an extension, as JSON. The dialog
- * rejects such a file to keep its rule simple.
- *
- * [MirrordConfigAPI.isValidConfigExt] has no `yml`. It decides which files the plugin finds on its own, so adding `yml`
- * there could change the default config of a project.
- */
-internal val CONFIG_FILE_EXTENSIONS = listOf("json", "toml", "yaml", "yml")
 
 /**
  * The path that the user entered does not lead to a usable config file.
@@ -26,38 +14,34 @@ internal val CONFIG_FILE_EXTENSIONS = listOf("json", "toml", "yaml", "yml")
 internal class InvalidConfigPathException(override val message: String) : Exception(message)
 
 /**
- * Reads the text of the config dialog as a path, or returns null when it is text to filter the list with.
+ * Finds the config file at the path in [text], which the user entered in the config dialog.
  *
- * Relative paths count as filter text, because the labels in the list are relative paths too.
- */
-internal fun configPathFrom(text: String): String? {
-    // Windows Explorer puts quotes around the path that "Copy as path" copies.
-    val path = text.trim().removeSurrounding("\"")
-
-    val isPath = path.startsWith("/") || // Also on Windows, where it can be a path in the project's WSL distribution.
-        path == "~" || path.startsWith("~/") || path.startsWith("~\\") ||
-        runCatching { Path.of(path).isAbsolute }.getOrDefault(false)
-
-    return path.takeIf { isPath }
-}
-
-/**
- * Finds the config file at [path], which comes from [configPathFrom].
+ * The path must be absolute after `~` is expanded. A relative path would be resolved against the working directory of
+ * the IDE, which the user doesn't know. [OSAgnosticPathUtil.isAbsolute] also counts `C:\` and UNC paths, so a Windows
+ * path reaches the target environment from an IDE on Linux or macOS. It only knows UNC paths with `/`, such as
+ * `//wsl.localhost/Ubuntu`, so it gets the path with `/` in place of `\`, as Browse fills in `\\wsl.localhost\Ubuntu`.
  *
  * It looks on the IDE host first, then in the project's target environment, such as a WSL distribution or a dev
  * container. A path with `~` is only looked up on the IDE host, because `~` is the home directory there, as in the IDE's
  * other path fields. The file system calls can be slow for a target environment, so this must not run on the UI thread.
  *
- * The file can still be one that mirrord cannot see, such as `C:\mirrord.json` when the project is in WSL. The mirrord CLI
- * reports that when it starts.
+ * Any regular file is accepted, whatever its name or content. The mirrord CLI reads a file without an extension as JSON,
+ * and `mirrord verify-config` reports a file that it cannot use when the next run starts. The file can also be one that
+ * mirrord cannot see, such as `C:\mirrord.json` when the project is in WSL, which the CLI reports too.
  *
  * @param targetToHostPath turns a path in the target environment into one that the IDE host can open. It can throw when
  * there is no such path.
- * @throws InvalidConfigPathException when the IDE host cannot read a file at [path], or the file does not have one of the
- * [CONFIG_FILE_EXTENSIONS].
+ * @throws InvalidConfigPathException when the path is not absolute, or does not lead to a regular file.
  */
-internal fun findConfigFile(path: String, targetToHostPath: (String) -> Path): Path {
-    val hostFile = existingPath("file system of the IDE host") { Path.of(OSAgnosticPathUtil.expandUserHome(path)) }
+internal fun findConfigFile(text: String, targetToHostPath: (String) -> Path): Path {
+    // Windows Explorer puts quotes around the path that "Copy as path" copies.
+    val path = text.trim().removeSurrounding("\"")
+    val hostPath = OSAgnosticPathUtil.expandUserHome(path)
+    if (!OSAgnosticPathUtil.isAbsolute(hostPath.replace('\\', '/'))) {
+        throw InvalidConfigPathException("Enter an absolute path, or use Browse. To use a config from the list, select it.")
+    }
+
+    val hostFile = existingPath("file system of the IDE host") { Path.of(hostPath) }
 
     val file = hostFile
         ?: (if (path.startsWith("~")) null else existingPath("target environment") { targetToHostPath(path) })
@@ -66,11 +50,9 @@ internal fun findConfigFile(path: String, targetToHostPath: (String) -> Path): P
     if (Files.isDirectory(file)) {
         throw InvalidConfigPathException("This path is a directory. Choose a mirrord config file inside it.")
     }
-    if (!Files.isReadable(file)) {
-        throw InvalidConfigPathException("Cannot read this file. Check that you have permission to read it.")
-    }
-    if (file.extension !in CONFIG_FILE_EXTENSIONS) {
-        throw InvalidConfigPathException("This is not a mirrord config file. The name must end in .json, .toml, .yaml or .yml.")
+    // mirrord would wait forever to read a named pipe.
+    if (!Files.isRegularFile(file)) {
+        throw InvalidConfigPathException("This path is not a regular file. Choose a mirrord config file.")
     }
 
     return file

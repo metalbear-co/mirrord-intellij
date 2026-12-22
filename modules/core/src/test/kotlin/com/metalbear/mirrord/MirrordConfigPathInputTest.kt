@@ -2,19 +2,19 @@ package com.metalbear.mirrord
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
-import org.junit.jupiter.api.Assumptions.assumeFalse
+import org.junit.jupiter.api.Assertions.fail
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Files
 import java.nio.file.Path
 
 /**
- * Checks which text in the config dialog counts as a path, and which files it accepts.
+ * Checks which text in the config dialog leads to a config file.
  *
- * The first rule matters because OK unsets the active config when the text is not a path. A path that is taken for
- * filter text would therefore lose the user's config instead of showing what is wrong with the path.
+ * The dialog reads any text as a path when no row is selected, so text that does not lead to a file has to be rejected
+ * with an error that the user can act on.
  */
 class MirrordConfigPathInputTest {
     @TempDir
@@ -33,31 +33,26 @@ class MirrordConfigPathInputTest {
     }
 
     @Test
-    fun `absolute paths and home directory paths are paths`() {
-        val absolute = directory.resolve("mirrord.json").toString()
-
-        for (path in listOf(absolute, "/home/user/mirrord.json", "~", "~/mirrord.json", "~\\mirrord.json")) {
-            assertEquals(path, configPathFrom(path))
-        }
-    }
-
-    @Test
     fun `whitespace and quotes around a path are not part of it`() {
-        assertEquals("/a b/mirrord.json", configPathFrom("  \"/a b/mirrord.json\"\n"))
-        assertEquals("/a/mirrord.json", configPathFrom(" /a/mirrord.json "))
+        val file = createFile("my config.json")
+
+        assertEquals(file, find("  \"$file\"\n"))
+        assertEquals(file, find(" $file "))
     }
 
     @Test
-    fun `other text filters the list`() {
-        for (text in listOf("", "  ", "\"", "staging", "configs/mirrord.json", "./mirrord.json", "~user/mirrord.json")) {
-            assertNull(configPathFrom(text), "read '$text' as a path")
+    fun `text that is not an absolute path is rejected without a lookup`() {
+        for (text in listOf("staging", "configs/mirrord.json", "./mirrord.json", "~user/mirrord.json", "\"")) {
+            assertThrows(InvalidConfigPathException::class.java, {
+                findConfigFile(text) { fail("looked up '$text' in the target environment") }
+            }, "accepted '$text'")
         }
     }
 
     @Test
-    fun `every config format of the CLI is accepted`() {
-        // The names do not contain "mirrord", which the plugin only needs to find config files on its own.
-        for (name in listOf("staging.json", "staging.toml", "staging.yaml", "staging.yml")) {
+    fun `any regular file is accepted`() {
+        // The mirrord CLI reads a file without an extension as JSON, and reports a file that it cannot use itself.
+        for (name in listOf("staging.json", "staging.toml", "staging.yml", "STAGING.JSON", "staging", "notes.txt")) {
             val file = createFile(name)
 
             assertEquals(file, find(file.toString()))
@@ -78,21 +73,19 @@ class MirrordConfigPathInputTest {
     }
 
     @Test
-    fun `paths that are not a config file are rejected`() {
+    fun `paths that do not lead to a regular file are rejected`() {
         assertRejected(directory.resolve("missing.json"))
         assertRejected(Files.createDirectory(directory.resolve("directory.json")))
-        assertRejected(createFile("staging.txt"))
-        assertRejected(createFile("staging"))
     }
 
     @Test
-    fun `an unreadable file is rejected`() {
-        val file = createFile("mirrord.json")
-        file.toFile().setReadable(false)
-        // Windows has no such permission, and root can read every file.
-        assumeFalse(Files.isReadable(file))
+    fun `a named pipe is rejected`() {
+        val pipe = directory.resolve("pipe.json")
+        // Java cannot create a named pipe, and Windows has no such files in its file system.
+        val created = runCatching { ProcessBuilder("mkfifo", pipe.toString()).start().waitFor() == 0 }.getOrDefault(false)
+        assumeTrue(created)
 
-        assertRejected(file)
+        assertRejected(pipe)
     }
 
     @Test
@@ -106,6 +99,27 @@ class MirrordConfigPathInputTest {
         }
 
         assertEquals(file, found)
+    }
+
+    @Test
+    fun `a Windows path is looked up in the target environment on any IDE host`() {
+        val file = createFile("mirrord.json")
+
+        val paths = listOf(
+            "C:\\only\\in\\the\\environment\\mirrord.json",
+            "\\\\server\\share\\mirrord.json",
+            // Browse fills in such a path for a file in WSL.
+            "\\\\wsl.localhost\\Ubuntu\\tmp\\mirrord.json",
+            "//wsl.localhost/Ubuntu/tmp/mirrord.json"
+        )
+        for (pathInEnvironment in paths) {
+            val found = findConfigFile(pathInEnvironment) { path ->
+                assertEquals(pathInEnvironment, path)
+                file
+            }
+
+            assertEquals(file, found)
+        }
     }
 
     @Test

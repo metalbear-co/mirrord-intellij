@@ -46,7 +46,7 @@ class MirrordConfigDialog(
         /** A file that the user entered the path of. */
         class File(val file: VirtualFile) : Selection
 
-        /** The user selected the row that unsets the active config, or selected no row and entered no path. */
+        /** The user selected the row that unsets the active config, or selected no row and left the field empty. */
         object Unset : Selection
     }
 
@@ -117,24 +117,23 @@ class MirrordConfigDialog(
     /**
      * Decides what OK selects.
      *
-     * A selected row wins over the text, because the user had to pick it after typing. Without a selected row, a path
-     * selects the file that it leads to. Any other text only filters the list, so it counts as [Selection.Unset].
+     * A selected row wins over the text, because the user had to pick it after typing. Without a selected row, any text
+     * is the path of a config file. Filter text alone doesn't say which config to use, so OK shows an error for it, as for
+     * a wrong path, instead of guessing that the user meant to unset the active config.
      *
      * @throws InvalidConfigPathException when the user has to correct the path in [text] first.
      */
-    private fun confirmedSelection(selectedRow: String?, text: String): Selection = when (selectedRow) {
-        null -> {
-            val path = if (acceptsPath) configPathFrom(text) else null
-            if (path == null) Selection.Unset else Selection.File(findConfigWithProgress(path))
-        }
-        UNSET_OPTION -> Selection.Unset
-        else -> Selection.Option(selectedRow)
+    private fun confirmedSelection(selectedRow: String?, text: String): Selection = when {
+        selectedRow == UNSET_OPTION -> Selection.Unset
+        selectedRow != null -> Selection.Option(selectedRow)
+        !acceptsPath || text.isBlank() -> Selection.Unset
+        else -> Selection.File(findConfigWithProgress(text))
     }
 
-    private fun findConfigWithProgress(path: String): VirtualFile =
+    private fun findConfigWithProgress(text: String): VirtualFile =
         ProgressManager.getInstance().runProcessWithProgressSynchronously<VirtualFile, InvalidConfigPathException>(
             {
-                val file = findConfigFile(path) { EelPath.parse(it, project.getEelDescriptor()).asNioPath() }
+                val file = findConfigFile(text) { EelPath.parse(it, project.getEelDescriptor()).asNioPath() }
                 LocalFileSystem.getInstance().refreshAndFindFileByNioFile(file)
                     ?: throw InvalidConfigPathException("The IDE cannot open this file. Try again, or choose another file with Browse.")
             },
@@ -147,7 +146,6 @@ class MirrordConfigDialog(
     private fun withBrowseButton(searchField: JTextField, items: JBList<String>): JComponent {
         val descriptor = FileChooserDescriptorFactory.singleFile()
             .withTitle("Choose mirrord Config File")
-            .withExtensionFilter("mirrord config", *CONFIG_FILE_EXTENSIONS.toTypedArray())
             // The default place for config files is the `.mirrord` directory, which is hidden.
             .withShowHiddenFiles(true)
 
