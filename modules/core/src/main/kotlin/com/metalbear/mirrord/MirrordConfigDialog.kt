@@ -56,12 +56,16 @@ class MirrordConfigDialog(
      * @return null if user cancelled
      */
     fun show(): Selection? {
-        val dialog = DialogBuilder()
+        // Without the project, the dialog can open over the window of another project.
+        val dialog = DialogBuilder(project)
 
         // Add explicit list item to unset active config
         val options = options + UNSET_OPTION
         val jbOptions = JBList(options).apply {
             selectionMode = ListSelectionModel.SINGLE_SELECTION
+
+            // The error is about the text, and OK prefers a selected row over the text, so the error no longer applies.
+            addListSelectionListener { if (selectedValue != null) dialog.setErrorText(null) }
         }
 
         // The platform puts the Browse button inside a field of this type, and next to any other field.

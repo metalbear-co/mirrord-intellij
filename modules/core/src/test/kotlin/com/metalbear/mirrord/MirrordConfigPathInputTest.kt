@@ -1,5 +1,6 @@
 package com.metalbear.mirrord
 
+import com.intellij.openapi.progress.ProcessCanceledException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -128,6 +129,13 @@ class MirrordConfigPathInputTest {
 
         assertThrows(InvalidConfigPathException::class.java) {
             findConfigFile("~/no-such-directory/mirrord.json") { fileInEnvironment }
+        }
+    }
+
+    @Test
+    fun `a cancelled lookup in the target environment is not taken for a missing file`() {
+        assertThrows(ProcessCanceledException::class.java) {
+            findConfigFile("/only/in/the/environment/mirrord.json") { throw ProcessCanceledException() }
         }
     }
 

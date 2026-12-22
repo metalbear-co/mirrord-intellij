@@ -1,5 +1,6 @@
 package com.metalbear.mirrord
 
+import com.intellij.openapi.diagnostic.ControlFlowException
 import com.intellij.openapi.util.io.OSAgnosticPathUtil
 import java.nio.file.Files
 import java.nio.file.Path
@@ -59,8 +60,13 @@ internal fun findConfigFile(text: String, targetToHostPath: (String) -> Path): P
 }
 
 /** The path from [resolvePath], or null when nothing exists there or the lookup in [place] fails. */
-private fun existingPath(place: String, resolvePath: () -> Path): Path? =
-    runCatching { resolvePath().takeIf { Files.exists(it) } }
-        // The dialog shows the same error as for a mistyped path, so only the log tells that the lookup itself failed.
-        .onFailure { MirrordLogger.logger.info("mirrord.config: lookup of the entered config file failed in the $place: $it") }
-        .getOrNull()
+private fun existingPath(place: String, resolvePath: () -> Path): Path? = try {
+    resolvePath().takeIf { Files.exists(it) }
+} catch (e: Throwable) {
+    // Cancellation is control flow. Swallowing it would turn it into the error for a mistyped path.
+    if (e is ControlFlowException) throw e
+
+    // The dialog shows the same error as for a mistyped path, so only the log tells that the lookup itself failed.
+    MirrordLogger.logger.info("mirrord.config: lookup of the entered config file failed in the $place: $e")
+    null
+}
