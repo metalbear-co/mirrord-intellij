@@ -111,7 +111,7 @@ internal class MirrordPluginTest {
         @AfterAll
         @JvmStatic
         fun cleanUp() {
-            runCatching {
+            val _ = runCatching {
                 val xpathPage = URI("http://localhost:8082/").toURL().readText()
                 val xpathPageJs = URI("http://localhost:8082/xpathEditor.js").toURL().readText()
                 val xpathPageCss = URI("http://localhost:8082/styles.css").toURL().readText()
@@ -212,8 +212,8 @@ internal class MirrordPluginTest {
                     val dialog =
                         tryDialogContains("mirrord", ofSeconds(120)) ?: tryDialogContains("Target", ofSeconds(120))
                     if (dialog != null) {
-                        runCatching { dialog.findText(podToSelect).click() }.getOrNull()
-                        runCatching { dialog.button("OK").click() }.getOrNull()
+                        val _ = runCatching { dialog.findText(podToSelect).click() }.getOrNull()
+                        val _ = runCatching { dialog.button("OK").click() }.getOrNull()
                         runCatching { dialog.button("Continue").click() }.getOrNull()
                     } else {
                         runCatching {
