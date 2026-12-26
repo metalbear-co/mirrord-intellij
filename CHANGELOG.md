@@ -8,6 +8,30 @@ This project uses [*towncrier*](https://towncrier.readthedocs.io/) and the chang
 
 <!-- towncrier release notes start -->
 
+## [3.84.0](https://github.com/metalbear-co/mirrord-intellij/tree/3.84.0) - 2026-12-26
+
+
+### Added
+
+- Added a way to use a mirrord config file from outside the project: in Select
+  Active Config, type its absolute path or a path that starts with `~`, or pick
+  the file with Browse.
+- Added actions to log in to, log out of and list operator logins.
+
+
+### Fixed
+
+- Fixed mirrord not starting when you debug Python code in PyCharm 2026.3 or
+  later with an interpreter on your machine and debugpy, which is the default
+  debugger. [#569](https://github.com/metalbear-co/mirrord-intellij/issues/569)
+- A session's start no longer times out while mirrord still reports progress,
+  such as while it waits for a branch database or the operator restarts the
+  target. The mirrord task timeout setting now counts from the last progress
+  mirrord printed, so only a start that stopped making progress times out.
+- Fixed the active config being unset when a file or directory whose name
+  starts with the config's name, such as `staging` next to `staging.json`, was
+  deleted or moved.
+
 ## [3.83.2](https://github.com/metalbear-co/mirrord-intellij/tree/3.83.2) - 2026-11-26
 
 No significant changes.
